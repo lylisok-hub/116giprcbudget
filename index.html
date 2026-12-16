@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>116年度研習業務費試算與科目控管</title>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<style>
+:root{color-scheme:light;--bg:#eef2f1;--card:#fff;--ink:#17302d;--mute:#5b6f6c;--line:#cfdbd8;--ok:#0f6b5f;--okbg:#e2f3ee;--bad:#b92f18;--badbg:#fde8e4}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1b1a;--card:#172725;--ink:#e4efed;--mute:#9bb3af;--line:#2e4441;--ok:#4cc2ae;--okbg:#153a33;--bad:#ff8a73;--badbg:#4a211b}}
+body{background:var(--bg);color:var(--ink);font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif;font-variant-numeric:tabular-nums}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:1rem}
+button,input{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:.25rem .6rem}
+.pri,.tab[aria-selected=true]{background:var(--ok);color:var(--card);font-weight:700}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.mute{color:var(--mute)}
+.okbg{background:var(--okbg)}.badbg{background:var(--badbg)}
+</style>
+</head>
+<body class="p-3 md:p-6">
+<div class="max-w-6xl mx-auto space-y-4">
+<header class="flex flex-wrap justify-between gap-2">
+<h1 class="text-2xl font-bold">116年度研習業務費試算</h1>
+<div class="flex gap-2"><button onclick="exportCSV()">匯出 CSV 報表</button><button onclick="resetAll()">重設</button></div>
+</header>
+<p id="msg" class="bad" role="status"></p>
+<section id="dash" class="card" aria-live="polite"></section>
+<label class="flex gap-2 items-center"><input type="checkbox" id="fixed" onchange="state.fixed=this.checked;update()">人事費與行政管理費計入執行率</label>
+<details class="card"><summary class="cursor-pointer font-bold">調整人事費 <span id="hrSum"></span></summary>
+<p class="mute text-sm my-2">可改單價與數量(月數)。年終獎金與補充保費不會自動連動,薪資調整時請一併修改。</p>
+<div id="hr" class="space-y-1 text-sm"></div><button class="mt-2" onclick="state.hr=fresh().hr;build()">恢復核定值</button></details>
+<nav class="flex gap-2" role="tablist"><button class="tab" role="tab" id="t1" onclick="tab(1)">場次規劃與即時試算</button><button class="tab" role="tab" id="t2" onclick="tab(2)">會計系統科目檢核表</button></nav>
+<div id="p1" class="space-y-4">
+<div class="flex flex-wrap gap-2">
+<button class="pri text-lg" id="addBtn" onclick="addSession()"></button>
+<button onclick="split(3)">平均分配給 3 場</button><button onclick="split(4)">平均分配給 4 場</button>
+</div>
+<p class="mute text-sm">「新增」會照最後一場的規模再加一場(總花費增加);「平均分配」是把核定數量重新分給各場(總花費不變)。</p>
+<div id="sessions" class="grid md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+<div class="card"><h2 class="font-bold mb-2">專案常態性業務費</h2><div id="common" class="grid md:grid-cols-2 gap-x-6 gap-y-1"></div></div>
+</div>
+<div id="p2" class="space-y-2" hidden></div>
+</div>
+<script>
+const HR=[['p1','計畫主持人費',6000,12],['p2','協同計畫主持人',4000,12],['p3','兼任行政助理',3000,12],['p4','專案助理薪資',44088,12],['p5','專案助理年終獎金',44088,1.5],['p6','專案助理勞、健保',6224,12],['p7','勞工退休金',2748,12],['p8','補充保費(人事)',4686.9852,1]];
+const HR_CAP=863539,ADMIN=100000,GOAL=2880000,TOTAL=3200000,KEY='biz116';
+// 會計項目, 上限, 細項[id,名稱,單價,核定數量,單位]
+const G=[
+['出席費',200000,[['attend','出席費',2500,80,'人次']]],
+['稿費',724080,[['review','審查費',150,4800,'單位'],['draft','稿費',1020,4,'單位']]],
+['講座鐘點費',128000,[['lecture','講座鐘點費',2000,64,'節']]],
+['印刷及裝訂費',60000,[['print','印刷費',1,60000,'元']]],
+['膳費',121400,[['m160','膳費(160元)',160,190,'人次'],['m280','膳費(280元)',280,70,'人次'],['m340','膳費(340元)',340,210,'人次']]],
+['國內旅費',680000,[['lodge','住宿費',3000,210,'人晚'],['trans','交通費',1,20000,'元'],['travel','國內旅費',1,30000,'元']]],
+['業務費-計時人員酬金',33820,[['work','工讀費(時薪205元)',205,164,'小時']]],
+['車租',36000,[['car','租車費',12000,3,'輛次']]],
+['場地使用費',176000,[['venue','場地使用費',176000,1,'式']]],
+['資料蒐集費',2750,[['data','資料蒐集費',2750,1,'式']]],
+['補充保費(業務費)',22912,[['nhi','業務-全民健康保險保費',22912.49,1,'單位']]],
+['物品費',10000,[['goods','物品費',10000,1,'式']]],
+['電腦軟體服務費',8000,[['soft','軟體使用費',8000,1,'式']]],
+['雜支',33499,[['misc','雜支',33499,1,'式']]]];
+const ITEMS=G.flatMap(g=>g[2].map(([id,name,price,qty,unit])=>({id,name,price,qty,unit,group:g[0]})));
+const COMMON=['review','draft','data','nhi','goods','soft'];
+const VAR=ITEMS.filter(i=>!COMMON.includes(i.id)),COM=ITEMS.filter(i=>COMMON.includes(i.id));
+const $=id=>document.getElementById(id);
+const nt=v=>(v<0?'-':'')+'NT$'+Math.abs(Math.round(v)).toLocaleString('en-US');
+const num=v=>Math.max(0,Number(v)||0);
+const share=(q,n,k)=>Math.floor(q/n)+(k<q%n?1:0);
+const even=n=>Array.from({length:n},(_,k)=>Object.fromEntries(VAR.map(i=>[i.id,share(i.qty,n,k)])));
+const fresh=()=>({v2:true,hr:Object.fromEntries(HR.map(h=>[h[0],[h[2],h[3]]])),fixed:true,sessions:even(3),common:Object.fromEntries(COM.map(i=>[i.id,i.qty]))});
+let state=fresh();
+try{
+  const s=JSON.parse(localStorage.getItem(KEY));
+  if(s&&Array.isArray(s.sessions)&&s.common){
+    if(!s.v2)s.sessions.forEach(x=>{x.print=(x.print||0)*600;x.trans=(x.trans||0)*1000;x.travel=(x.travel||0)*1000;x.work=Math.round((x.work||0)*1691/205)});
+    state={...s,v2:true,hr:s.hr||fresh().hr};
+  }
+}catch(e){$('msg').textContent='讀不到先前的存檔,目前顯示預設值。'}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){$('msg').textContent='無法自動存檔,請匯出 CSV 保留結果。'}}
+
+const cost=(obj,list)=>list.reduce((s,i)=>s+Math.round(i.price*num(obj[i.id])),0);
+const used=i=>COMMON.includes(i.id)?num(state.common[i.id]):state.sessions.reduce((s,x)=>s+num(x[i.id]),0);
+function calc(){
+  return G.map(([name,cap])=>{
+    const items=ITEMS.filter(i=>i.group===name).map(i=>({...i,used:used(i),amount:Math.round(i.price*used(i))}));
+    const amount=items.reduce((s,i)=>s+i.amount,0);
+    return{name,cap,items,amount,over:Math.max(0,amount-cap),itemOver:items.some(i=>i.used>i.qty)};
+  });
+}
+const status=g=>g.over?`會計科目超支 ${nt(g.over)}!需辦理經費流用或自籌`:g.itemOver?'大項額度內(可流用)':'額度內';
+
+const row=(i,v,where)=>`<div class="flex items-center gap-1 text-sm"><span class="grow">${i.name}<span class="mute">/${i.unit}</span></span><button aria-label="${i.name}減一" onclick="step('${where}','${i.id}',${i.unit==='元'?-500:-1})">−</button><input class="w-20 text-right" type="number" min="0" step="any" id="${where}_${i.id}" aria-label="${i.name}" value="${v}" oninput="setQty('${where}','${i.id}',this.value)"><button aria-label="${i.name}加一" onclick="step('${where}','${i.id}',${i.unit==='元'?500:1})">＋</button></div>`;
+const target=w=>w==='c'?state.common:state.sessions[+w];
+function setQty(w,id,v){target(w)[id]=num(v);update()}
+function step(w,id,d){const t=target(w);t[id]=num(num(t[id])+d);$(w+'_'+id).value=t[id];update()}
+
+const hrTotal=()=>HR.reduce((t,h)=>t+Math.round(state.hr[h[0]][0]*state.hr[h[0]][1]),0);
+function setHr(id,k,v){state.hr[id][k]=num(v);update()}
+function build(){
+  $('hr').innerHTML=HR.map(([id,name])=>`<div class="flex flex-wrap items-center gap-1"><span class="grow">${name}</span><input class="w-28" type="number" min="0" step="any" aria-label="${name}單價" value="${state.hr[id][0]}" oninput="setHr('${id}',0,this.value)">×<input class="w-20" type="number" min="0" step="any" aria-label="${name}數量" value="${state.hr[id][1]}" oninput="setHr('${id}',1,this.value)"></div>`).join('');
+  $('sessions').innerHTML=state.sessions.map((s,k)=>`<div class="card space-y-1"><div class="flex justify-between"><h2 class="font-bold">第${k+1}場研習</h2><button class="bad text-sm" onclick="removeSession(${k})">移除</button></div><p id="sum${k}" class="font-bold ok"></p>${VAR.map(i=>row(i,num(s[i.id]),String(k))).join('')}</div>`).join('');
+  $('common').innerHTML=COM.map(i=>row(i,num(state.common[i.id]),'c')).join('');
+  $('addBtn').textContent=`＋ 新增第 ${state.sessions.length+1} 場研習`;
+  $('fixed').checked=state.fixed;
+  update();
+}
+function update(){
+  const R=calc(),plan=R.reduce((s,g)=>s+g.amount,0),inCap=R.reduce((s,g)=>s+Math.min(g.amount,g.cap),0);
+  const hr=hrTotal(),diff=hr-HR_CAP;
+  $('hrSum').innerHTML=`${nt(hr)}${diff?`<span class="${diff>0?'bad':'ok'}">(比核定${diff>0?'多':'少'} ${nt(Math.abs(diff))}${diff>0?',超出部分不計入執行率':''})</span>`:'(同核定)'}`;
+  const run=(state.fixed?Math.min(hr,HR_CAP)+ADMIN:0)+inCap,ok=run>=GOAL,overs=R.filter(g=>g.over),overSum=overs.reduce((s,g)=>s+g.over,0);
+  $('dash').innerHTML=`<div class="grid md:grid-cols-3 gap-4">
+  <div><div class="mute">目前總執行率(${state.sessions.length} 場)</div><div class="text-5xl font-bold ${ok?'ok':'bad'}">${(run/TOTAL*100).toFixed(2)}%</div><div class="mute text-sm">可列支 ${nt(run)}</div></div>
+  <div class="rounded-lg p-3 ${ok?'okbg ok':'badbg bad'}"><div class="text-xl font-bold">${ok?'🟢 已達 90% 門檻':'🔴 未達 90% 門檻'}</div><div>${ok?'超過':'還差'} ${nt(Math.abs(run-GOAL))}</div></div>
+  <div class="rounded-lg p-3 ${overs.length?'badbg bad':'okbg ok'}"><div class="text-xl font-bold">${overs.length?`🔴 ${overs.length} 個科目超支`:'🟢 無科目超支'}</div><div>超支合計 ${nt(overSum)}</div></div></div>
+  <p class="mt-3 text-sm">業務費規劃 <b>${nt(plan)}</b> / 核定 ${nt(2236461)}${plan>2236461?`,<b class="bad">超出總額 ${nt(plan-2236461)}</b>`:`,總額尚餘 ${nt(2236461-plan)}`}。執行率不計入超出科目上限的金額。</p>`;
+  state.sessions.forEach((s,k)=>$('sum'+k).textContent='本場 '+nt(cost(s,VAR)));
+  const open=[...document.querySelectorAll('#p2 details[open]')].map(d=>d.dataset.n);
+  $('p2').innerHTML=R.map(g=>`<details class="card ${g.over?'badbg':''}" data-n="${g.name}" ${g.over||open.includes(g.name)?'open':''}>
+  <summary class="cursor-pointer"><b>${g.name}</b> ${nt(g.amount)} / ${nt(g.cap)},餘 ${nt(g.cap-g.amount)} <span class="font-bold ${g.over?'bad':'ok'}">${status(g)}</span></summary>
+  <div class="overflow-x-auto"><table class="w-full text-sm text-right mt-2"><tr><th class="text-left">細項</th><th>單價</th><th>規劃/核定數量</th><th>金額</th></tr>${g.items.map(i=>`<tr class="${i.used>i.qty?'bad':''}"><td class="text-left">${i.name}${i.used>i.qty?'(超量)':''}</td><td>${i.unit==='元'?'直接填金額':i.price.toLocaleString()}</td><td>${(+i.used.toFixed(2)).toLocaleString()} / ${i.qty.toLocaleString()} ${i.unit}</td><td>${nt(i.amount)}</td></tr>`).join('')}</table></div></details>`).join('');
+  save();
+}
+function tab(n){[1,2].forEach(k=>{$('p'+k).hidden=k!==n;$('t'+k).setAttribute('aria-selected',k===n)})}
+function addSession(){const last=state.sessions[state.sessions.length-1]||even(3)[0];state.sessions.push({...last});build()}
+function removeSession(k){state.sessions.splice(k,1);build()}
+function split(n){state.sessions=even(n);build()}
+let armed=0;
+function resetAll(){
+  if(Date.now()-armed>4000){armed=Date.now();$('msg').textContent='再按一次「重設」即回到預設的 3 場。';return}
+  armed=0;$('msg').textContent='';state=fresh();build();
+}
+function exportCSV(){
+  const rows=[['會計項目','細項','單價','核定數量','規劃數量','金額','會計上限','大項狀態']];
+  calc().forEach(g=>{g.items.forEach(i=>rows.push([g.name,i.name,i.unit==='元'?'直接填金額':i.price,i.qty,i.used,i.amount,'','']));rows.push([g.name,'小計','','','',g.amount,g.cap,status(g)])});
+  rows.push([],['場次',...VAR.map(i=>i.name),'本場金額']);
+  state.sessions.forEach((s,k)=>rows.push([`第${k+1}場`,...VAR.map(i=>num(s[i.id])),cost(s,VAR)]));
+  rows.push([],['人事費細項','單價','數量','金額']);
+  HR.forEach(([id,name])=>rows.push([name,...state.hr[id],Math.round(state.hr[id][0]*state.hr[id][1])]));
+  rows.push(['人事費合計','','',hrTotal()],['人事費與行政管理費計入執行率',state.fixed?Math.min(hrTotal(),HR_CAP)+ADMIN:0]);
+  const csv='\ufeff'+rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\r\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+  a.download='116年度業務費試算.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+tab(1);build();
+</script>
+</body>
+</html>
