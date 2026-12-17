@@ -25,9 +25,9 @@ button,input{font:inherit;color:var(--ink);background:var(--card);border:1px sol
 <p id="msg" class="bad" role="status"></p>
 <section id="dash" class="card" aria-live="polite"></section>
 <label class="flex gap-2 items-center"><input type="checkbox" id="fixed" onchange="state.fixed=this.checked;update()">人事費與行政管理費計入執行率</label>
-<details class="card"><summary class="cursor-pointer font-bold">調整人事費 <span id="hrSum"></span></summary>
+<details class="card"><summary class="cursor-pointer font-bold">調整人事費與行政管理費 <span id="hrSum"></span></summary>
 <p class="mute text-sm my-2">可改單價與數量(月數)。年終獎金與補充保費不會自動連動,薪資調整時請一併修改。</p>
-<div id="hr" class="space-y-1 text-sm"></div><button class="mt-2" onclick="state.hr=fresh().hr;build()">恢復核定值</button></details>
+<div id="hr" class="space-y-1 text-sm"></div><label class="flex items-center gap-1 text-sm mt-1"><span class="grow">行政管理費(元)</span><input id="admin" class="w-28" type="number" min="0" step="any" oninput="state.admin=num(this.value);update()"></label><button class="mt-2" onclick="state.hr=fresh().hr;state.admin=ADMIN;build()">恢復核定值</button></details>
 <nav class="flex gap-2" role="tablist"><button class="tab" role="tab" id="t1" onclick="tab(1)">場次規劃與即時試算</button><button class="tab" role="tab" id="t2" onclick="tab(2)">會計系統科目檢核表</button></nav>
 <div id="p1" class="space-y-4">
 <div class="flex flex-wrap gap-2">
@@ -53,12 +53,12 @@ const G=[
 ['國內旅費',680000,[['lodge','住宿費',3000,210,'人晚'],['trans','交通費',1,20000,'元'],['travel','國內旅費',1,30000,'元']]],
 ['業務費-計時人員酬金',33820,[['work','工讀費(時薪205元)',205,164,'小時']]],
 ['車租',36000,[['car','租車費',12000,3,'輛次']]],
-['場地使用費',176000,[['venue','場地使用費',176000,1,'式']]],
-['資料蒐集費',2750,[['data','資料蒐集費',2750,1,'式']]],
+['場地使用費',176000,[['venue','場地使用費',1,176000,'元']]],
+['資料蒐集費',2750,[['data','資料蒐集費',1,2750,'元']]],
 ['補充保費(業務費)',22912,[['nhi','業務-全民健康保險保費',22912.49,1,'單位']]],
-['物品費',10000,[['goods','物品費',10000,1,'式']]],
-['電腦軟體服務費',8000,[['soft','軟體使用費',8000,1,'式']]],
-['雜支',33499,[['misc','雜支',33499,1,'式']]]];
+['物品費',10000,[['goods','物品費',1,10000,'元']]],
+['電腦軟體服務費',8000,[['soft','軟體使用費',1,8000,'元']]],
+['雜支',33499,[['misc','雜支',1,33499,'元']]]];
 const ITEMS=G.flatMap(g=>g[2].map(([id,name,price,qty,unit])=>({id,name,price,qty,unit,group:g[0]})));
 const COMMON=['review','draft','data','nhi','goods','soft'];
 const VAR=ITEMS.filter(i=>!COMMON.includes(i.id)),COM=ITEMS.filter(i=>COMMON.includes(i.id));
@@ -67,13 +67,17 @@ const nt=v=>(v<0?'-':'')+'NT$'+Math.abs(Math.round(v)).toLocaleString('en-US');
 const num=v=>Math.max(0,Number(v)||0);
 const share=(q,n,k)=>Math.floor(q/n)+(k<q%n?1:0);
 const even=n=>Array.from({length:n},(_,k)=>Object.fromEntries(VAR.map(i=>[i.id,share(i.qty,n,k)])));
-const fresh=()=>({v2:true,hr:Object.fromEntries(HR.map(h=>[h[0],[h[2],h[3]]])),fixed:true,sessions:even(3),common:Object.fromEntries(COM.map(i=>[i.id,i.qty]))});
+const fresh=()=>({v2:true,v3:true,admin:ADMIN,hr:Object.fromEntries(HR.map(h=>[h[0],[h[2],h[3]]])),fixed:true,sessions:even(3),common:Object.fromEntries(COM.map(i=>[i.id,i.qty]))});
 let state=fresh();
 try{
   const s=JSON.parse(localStorage.getItem(KEY));
   if(s&&Array.isArray(s.sessions)&&s.common){
     if(!s.v2)s.sessions.forEach(x=>{x.print=(x.print||0)*600;x.trans=(x.trans||0)*1000;x.travel=(x.travel||0)*1000;x.work=Math.round((x.work||0)*1691/205)});
-    state={...s,v2:true,hr:s.hr||fresh().hr};
+    if(!s.v3){
+      s.sessions.forEach(x=>{x.venue=Math.round((x.venue||0)*176000);x.misc=Math.round((x.misc||0)*33499)});
+      [['data',2750],['goods',10000],['soft',8000]].forEach(([k,v])=>s.common[k]=Math.round((s.common[k]||0)*v));
+    }
+    state={...s,v2:true,v3:true,admin:s.admin??ADMIN,hr:s.hr||fresh().hr};
   }
 }catch(e){$('msg').textContent='讀不到先前的存檔,目前顯示預設值。'}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){$('msg').textContent='無法自動存檔,請匯出 CSV 保留結果。'}}
@@ -102,13 +106,14 @@ function build(){
   $('common').innerHTML=COM.map(i=>row(i,num(state.common[i.id]),'c')).join('');
   $('addBtn').textContent=`＋ 新增第 ${state.sessions.length+1} 場研習`;
   $('fixed').checked=state.fixed;
+  $('admin').value=state.admin;
   update();
 }
 function update(){
   const R=calc(),plan=R.reduce((s,g)=>s+g.amount,0),inCap=R.reduce((s,g)=>s+Math.min(g.amount,g.cap),0);
   const hr=hrTotal(),diff=hr-HR_CAP;
   $('hrSum').innerHTML=`${nt(hr)}${diff?`<span class="${diff>0?'bad':'ok'}">(比核定${diff>0?'多':'少'} ${nt(Math.abs(diff))}${diff>0?',超出部分不計入執行率':''})</span>`:'(同核定)'}`;
-  const run=(state.fixed?Math.min(hr,HR_CAP)+ADMIN:0)+inCap,ok=run>=GOAL,overs=R.filter(g=>g.over),overSum=overs.reduce((s,g)=>s+g.over,0);
+  const run=(state.fixed?Math.min(hr,HR_CAP)+Math.min(state.admin,ADMIN):0)+inCap,ok=run>=GOAL,overs=R.filter(g=>g.over),overSum=overs.reduce((s,g)=>s+g.over,0);
   $('dash').innerHTML=`<div class="grid md:grid-cols-3 gap-4">
   <div><div class="mute">目前總執行率(${state.sessions.length} 場)</div><div class="text-5xl font-bold ${ok?'ok':'bad'}">${(run/TOTAL*100).toFixed(2)}%</div><div class="mute text-sm">可列支 ${nt(run)}</div></div>
   <div class="rounded-lg p-3 ${ok?'okbg ok':'badbg bad'}"><div class="text-xl font-bold">${ok?'🟢 已達 90% 門檻':'🔴 未達 90% 門檻'}</div><div>${ok?'超過':'還差'} ${nt(Math.abs(run-GOAL))}</div></div>
@@ -137,7 +142,7 @@ function exportCSV(){
   state.sessions.forEach((s,k)=>rows.push([`第${k+1}場`,...VAR.map(i=>num(s[i.id])),cost(s,VAR)]));
   rows.push([],['人事費細項','單價','數量','金額']);
   HR.forEach(([id,name])=>rows.push([name,...state.hr[id],Math.round(state.hr[id][0]*state.hr[id][1])]));
-  rows.push(['人事費合計','','',hrTotal()],['人事費與行政管理費計入執行率',state.fixed?Math.min(hrTotal(),HR_CAP)+ADMIN:0]);
+  rows.push(['人事費合計','','',hrTotal()],['行政管理費','','',state.admin],['人事費與行政管理費計入執行率',state.fixed?Math.min(hrTotal(),HR_CAP)+Math.min(state.admin,ADMIN):0]);
   const csv='\ufeff'+rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\r\n');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
   a.download='116年度業務費試算.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
